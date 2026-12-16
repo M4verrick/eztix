@@ -1,0 +1,677 @@
+# The seven services (2 replicas each, stateless) and the gateway.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "catalogue"
+  labels:
+    app: "catalogue"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "catalogue"
+  template:
+    metadata:
+      labels:
+        app: "catalogue"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "catalogue"
+          image: "eztix-catalogue:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_URL"
+              value: "jdbc:postgresql://postgres:5432/catalogue_db"
+            - name: "DB_USER"
+              value: "catalogue_svc"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "CATALOGUE_DB_PASSWORD"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "384Mi"
+          startupProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/actuator/health/readiness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "catalogue"
+spec:
+  selector:
+    app: "catalogue"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "ballot"
+  labels:
+    app: "ballot"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "ballot"
+  template:
+    metadata:
+      labels:
+        app: "ballot"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "ballot"
+          image: "eztix-ballot:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_URL"
+              value: "jdbc:postgresql://postgres:5432/ballot_db"
+            - name: "DB_USER"
+              value: "ballot_svc"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "BALLOT_DB_PASSWORD"
+            - name: "BALLOT_SEED_KEY"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "BALLOT_SEED_KEY"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "384Mi"
+          startupProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/actuator/health/readiness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "ballot"
+spec:
+  selector:
+    app: "ballot"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "order"
+  labels:
+    app: "order"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "order"
+  template:
+    metadata:
+      labels:
+        app: "order"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "order"
+          image: "eztix-order:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_URL"
+              value: "jdbc:postgresql://postgres:5432/order_db"
+            - name: "DB_USER"
+              value: "order_svc"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "ORDER_DB_PASSWORD"
+            - name: "PAYMENT_URL"
+              value: "http://payment:8080"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "384Mi"
+          startupProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/actuator/health/readiness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/actuator/health/liveness"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "order"
+spec:
+  selector:
+    app: "order"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payment"
+  labels:
+    app: "payment"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "payment"
+  template:
+    metadata:
+      labels:
+        app: "payment"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "payment"
+          image: "eztix-payment:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "PAYMENT_DB_PASSWORD"
+            - name: "DATABASE_URL"
+              value: "postgres://payment_svc:$(DB_PASSWORD)@postgres:5432/payment_db"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "500m"
+              memory: "64Mi"
+          startupProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "payment"
+spec:
+  selector:
+    app: "payment"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "ticket"
+  labels:
+    app: "ticket"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "ticket"
+  template:
+    metadata:
+      labels:
+        app: "ticket"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "ticket"
+          image: "eztix-ticket:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "TICKET_DB_PASSWORD"
+            - name: "DATABASE_URL"
+              value: "postgres://ticket_svc:$(DB_PASSWORD)@postgres:5432/ticket_db"
+            - name: "TICKET_SIGNING_KEY"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "TICKET_SIGNING_KEY"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "500m"
+              memory: "64Mi"
+          startupProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "ticket"
+spec:
+  selector:
+    app: "ticket"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "verify"
+  labels:
+    app: "verify"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "verify"
+  template:
+    metadata:
+      labels:
+        app: "verify"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "verify"
+          image: "eztix-verify:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "VERIFY_DB_PASSWORD"
+            - name: "DATABASE_URL"
+              value: "postgres://verify_svc:$(DB_PASSWORD)@postgres:5432/verify_db"
+            - name: "TICKET_PUBLIC_KEY"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "TICKET_PUBLIC_KEY"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "500m"
+              memory: "64Mi"
+          startupProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "verify"
+spec:
+  selector:
+    app: "verify"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "notify"
+  labels:
+    app: "notify"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "notify"
+  template:
+    metadata:
+      labels:
+        app: "notify"
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: "notify"
+          image: "eztix-notify:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "OIDC_ISSUER"
+              value: "http://localhost:8088/auth/realms/eztix"
+            - name: "OIDC_JWKS_URL"
+              value: "http://keycloak:8080/auth/realms/eztix/protocol/openid-connect/certs"
+            - name: "OIDC_AUDIENCE"
+              value: "eztix-api"
+            - name: "KAFKA_BROKERS"
+              value: "kafka:9092"
+            - name: "DB_PASSWORD"
+              valueFrom:
+                secretKeyRef:
+                  name: "eztix-secrets"
+                  key: "NOTIFY_DB_PASSWORD"
+            - name: "DATABASE_URL"
+              value: "postgres://notify_svc:$(DB_PASSWORD)@postgres:5432/notify_db"
+            - name: "SMTP_ADDR"
+              value: "mailpit:1025"
+            - name: "SITE_URL"
+              value: "http://localhost:8088"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "500m"
+              memory: "64Mi"
+          startupProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: "/health"
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - "ALL"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "notify"
+spec:
+  selector:
+    app: "notify"
+  ports:
+    - port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "gateway"
+  labels:
+    app: "gateway"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: "gateway"
+  template:
+    metadata:
+      labels:
+        app: "gateway"
+    spec:
+      containers:
+        - name: "gateway"
+          image: "eztix-gateway:latest"
+          imagePullPolicy: "Never"
+          ports:
+            - containerPort: 8080
+          env:
+            - name: "NGINX_RESOLVER"
+              value: "kube-dns.kube-system.svc.cluster.local"
+            - name: "SVC_SUFFIX"
+              value: ".eztix.svc.cluster.local"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "500m"
+              memory: "64Mi"
+          readinessProbe:
+            httpGet:
+              path: "/"
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: "/"
+              port: 8080
+            periodSeconds: 10
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "gateway"
+spec:
+  selector:
+    app: "gateway"
+  ports:
+    - port: 8080

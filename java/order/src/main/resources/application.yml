@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: order
+  config:
+    import: classpath:eztix-common.yml
+eztix:
+  payment-url: ${PAYMENT_URL:http://payment:8080}

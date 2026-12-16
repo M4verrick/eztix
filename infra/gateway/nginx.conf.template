@@ -1,0 +1,70 @@
+# Template: the nginx image fills ${NGINX_RESOLVER} and ${SVC_SUFFIX} from the environment at start.
+# The only public entry point: website, APIs and login, all on one origin (no CORS needed).
+limit_req_zone $binary_remote_addr zone=api:10m rate=50r/s;
+limit_req_zone $binary_remote_addr zone=check:10m rate=5r/s;
+limit_req_status 429;
+
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+server {
+  listen 8080;
+  server_tokens off;
+  client_max_body_size 64k;
+  resolver ${NGINX_RESOLVER} valid=10s ipv6=off;   # Docker or cluster DNS; lets nginx start before the services
+
+  # Security headers for the website and APIs (Keycloak sets its own on /auth).
+  set $csp "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
+  add_header Content-Security-Policy $csp always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy no-referrer always;
+  add_header X-Frame-Options SAMEORIGIN always;
+  add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
+
+  proxy_set_header Host $http_host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Host $http_host;
+  proxy_set_header X-Forwarded-Port $server_port;
+
+  # Each service owns one URL prefix. Variables + resolver mean "resolve at request time".
+  set $catalogue http://catalogue${SVC_SUFFIX}:8080; set $ballot http://ballot${SVC_SUFFIX}:8080; set $order http://order${SVC_SUFFIX}:8080;
+  set $payment http://payment${SVC_SUFFIX}:8080; set $ticket http://ticket${SVC_SUFFIX}:8080; set $verify http://verify${SVC_SUFFIX}:8080;
+  set $keycloak http://keycloak${SVC_SUFFIX}:8080;
+
+  location /api/catalogue/ { limit_req zone=api burst=100 nodelay; proxy_pass $catalogue; }
+  location /api/ballot/    { limit_req zone=api burst=100 nodelay; proxy_pass $ballot; }
+  location /api/orders     { limit_req zone=api burst=100 nodelay; proxy_pass $order; }
+  location /api/payments/  { limit_req zone=api burst=100 nodelay; proxy_pass $payment; }
+  location /api/tickets    { limit_req zone=api burst=100 nodelay; proxy_pass $ticket; }
+  location /api/claims/    { limit_req zone=api burst=100 nodelay; proxy_pass $ticket; }
+  location = /api/verify/check { limit_req zone=check burst=10 nodelay; proxy_pass $verify; }
+  location /api/verify/    { limit_req zone=api burst=100 nodelay; proxy_pass $verify; }
+  location /api/           { return 404; }
+
+  location /auth/ {
+    # Keycloak serves its own pages and headers; don't add ours.
+    add_header X-Content-Type-Options nosniff always;
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
+    proxy_pass $keycloak;
+  }
+
+  location /assets/ {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header Content-Security-Policy $csp always;
+    add_header X-Content-Type-Options nosniff always;
+  }
+
+  # Single-page app: unknown paths get index.html.
+  location / {
+    root /usr/share/nginx/html;
+    try_files $uri /index.html;
+    add_header Cache-Control no-cache;
+    add_header Content-Security-Policy $csp always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
+  }
+}

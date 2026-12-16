@@ -1,0 +1,154 @@
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
+import { api, ApiError, when, type Ticket } from "../api";
+import { Empty, Link, Loading, navigate, Problem, Stamp, useLoad, useNow } from "../ui";
+
+export function MyTickets() {
+  const { data, error, loading, reload } = useLoad(() => api<Ticket[]>("/api/tickets"), []);
+  const [open, setOpen] = useState<string>();
+  if (loading && !data) return <Loading what="your tickets" />;
+  if (error) return <Problem message={error} retry={reload} />;
+  return (
+    <>
+      <h1>My tickets</h1>
+      {data!.length === 0 && (
+        <Empty>
+          No tickets yet. Once you pay for a winning request they appear here within a few seconds.{" "}
+          <button className="quiet" onClick={reload}>Refresh</button>
+        </Empty>
+      )}
+      <ul className="stubs">
+        {data!.map((t) => (
+          <li key={t.id} className={`stub ticket ${t.status === "USED" ? "used" : ""}`}>
+            <div className="stub-body">
+              <p className="eyebrow">{when(t.eventStartsAt)} · {t.venue}</p>
+              <h2>{t.eventName}</h2>
+              <p className="muted">{t.ticketTypeName} · ticket <code>{t.id.slice(0, 8)}</code></p>
+              {t.status === "USED" ? (
+                <p><Stamp tone="plain">Used</Stamp> Admitted {t.usedAt ? when(t.usedAt) : ""}</p>
+              ) : open === t.id ? (
+                <LiveCode ticket={t} onClose={() => setOpen(undefined)} />
+              ) : (
+                <div className="actions">
+                  <button className="primary" onClick={() => setOpen(t.id)}>Show entry code</button>
+                  <Transfer ticket={t} onDone={reload} />
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Fetches a fresh signed code every 20 s; each one expires 30 s after it is made. */
+function LiveCode({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+  const [code, setCode] = useState<{ code: string; expiresAt: string; img: string }>();
+  const [error, setError] = useState<string>();
+  const now = useNow(250);
+  useEffect(() => {
+    let stop = false;
+    async function refresh() {
+      try {
+        const c = await api<{ code: string; expiresAt: string }>(`/api/tickets/${ticket.id}/code`, { method: "POST" });
+        const img = await QRCode.toDataURL(c.code, { errorCorrectionLevel: "M", margin: 1, width: 260 });
+        if (!stop) setCode({ ...c, img });
+      } catch (e) {
+        if (!stop) setError(e instanceof ApiError ? e.message : "Could not load the code");
+      }
+    }
+    refresh();
+    const t = setInterval(refresh, 20_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [ticket.id]);
+
+  if (error) return <Problem message={error} />;
+  if (!code) return <p className="muted" role="status">Making a fresh code…</p>;
+  const left = Math.max(0, Date.parse(code.expiresAt) - now);
+  return (
+    <div className="live-code">
+      <img src={code.img} alt="Entry QR code. Show this at the gate." width={260} height={260} />
+      <div className="drain" aria-hidden="true"><span style={{ transform: `scaleX(${left / 30000})` }} /></div>
+      <p className="small muted" aria-live="polite">Live code · refreshes automatically · valid {Math.ceil(left / 1000)} s</p>
+      <details>
+        <summary className="small">Copy code as text</summary>
+        <textarea readOnly rows={3} value={code.code} onFocus={(e) => e.currentTarget.select()} aria-label="Entry code text" />
+      </details>
+      <button className="quiet" onClick={onClose}>Hide code</button>
+    </div>
+  );
+}
+
+function Transfer({ ticket, onDone }: { ticket: Ticket; onDone: () => void }) {
+  const [link, setLink] = useState<string>();
+  const [error, setError] = useState<string>();
+  async function start() {
+    if (!confirm("Create a one-time transfer link? Whoever claims it gets this ticket, and your codes stop working.")) return;
+    try {
+      const r = await api<{ claimPath: string }>(`/api/tickets/${ticket.id}/transfer`, { method: "POST" });
+      setLink(location.origin + r.claimPath);
+      onDone();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not create the link");
+    }
+  }
+  if (link) {
+    return (
+      <div className="transfer-link">
+        <label className="full">
+          One-time transfer link (valid 48 h; making a new one cancels this)
+          <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
+        </label>
+        <button className="quiet" onClick={() => navigator.clipboard.writeText(link)}>Copy link</button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <button className="quiet" onClick={start}>{ticket.transferPending ? "New transfer link" : "Transfer"}</button>
+      {ticket.transferPending && <span className="muted small">A transfer link is waiting to be claimed.</span>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
+}
+
+type ClaimPreview = { eventName: string; venue: string; eventStartsAt: string; ticketTypeName: string; claimable: boolean; yoursAlready: boolean };
+
+export function Claim({ token }: { token: string }) {
+  const { data: p, error, loading, reload } = useLoad(() => api<ClaimPreview>(`/api/claims/${token}`), [token]);
+  const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
+  async function claim() {
+    setState({ busy: true });
+    try {
+      await api(`/api/claims/${token}`, { method: "POST" });
+      navigate("/tickets");
+    } catch (e) {
+      setState({ error: e instanceof ApiError ? e.message : "Could not claim the ticket" });
+    }
+  }
+  if (loading && !p) return <Loading what="transfer" />;
+  if (error || !p) return <Problem message={error ?? "Transfer link not found"} retry={reload} />;
+  return (
+    <div className="panel narrow">
+      <p className="eyebrow">Ticket transfer</p>
+      <h1>{p.eventName}</h1>
+      <p className="muted">{p.ticketTypeName} · {when(p.eventStartsAt)} · {p.venue}</p>
+      {p.yoursAlready ? (
+        <p>This ticket is already yours. Send the link to the person you want to give it to.</p>
+      ) : p.claimable ? (
+        <>
+          <p>Claiming moves the ticket into your wallet with a new code. The sender's old codes, and any screenshots of them, stop working.</p>
+          <button className="primary" disabled={state.busy} onClick={claim}>Claim this ticket</button>
+        </>
+      ) : (
+        <Problem message="This link has expired or was already used. Ask the sender for a new one." />
+      )}
+      {state.error && <p className="error" role="alert">{state.error}</p>}
+      <p className="small"><Link to="/check">How do I know a ticket is real?</Link></p>
+    </div>
+  );
+}

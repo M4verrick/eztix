@@ -1,0 +1,281 @@
+{
+  "realm": "eztix",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      {
+        "name": "buyer",
+        "description": "Can request, pay for and hold tickets"
+      },
+      {
+        "name": "organiser",
+        "description": "Can create events, ticket types and sales rounds"
+      },
+      {
+        "name": "gate",
+        "description": "Can scan tickets at the venue"
+      },
+      {
+        "name": "offline_access",
+        "description": "Offline access"
+      },
+      {
+        "name": "uma_authorization",
+        "description": "UMA"
+      },
+      {
+        "name": "default-roles-eztix",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "buyer",
+            "offline_access",
+            "uma_authorization"
+          ]
+        }
+      }
+    ]
+  },
+  "defaultRole": {
+    "name": "default-roles-eztix"
+  },
+  "clients": [
+    {
+      "clientId": "eztix-web",
+      "name": "EZTix website",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8088/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8088"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8088/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience eztix-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "eztix-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "eztix-e2e",
+      "name": "Local end-to-end tests only (password grant)",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience eztix-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "eztix-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "buyer1",
+      "enabled": true,
+      "email": "buyer1@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 1",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer2",
+      "enabled": true,
+      "email": "buyer2@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 2",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer3",
+      "enabled": true,
+      "email": "buyer3@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 3",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer4",
+      "enabled": true,
+      "email": "buyer4@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 4",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer5",
+      "enabled": true,
+      "email": "buyer5@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 5",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer6",
+      "enabled": true,
+      "email": "buyer6@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 6",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer7",
+      "enabled": true,
+      "email": "buyer7@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 7",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "buyer8",
+      "enabled": true,
+      "email": "buyer8@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Buyer 8",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix"
+      ]
+    },
+    {
+      "username": "organiser1",
+      "enabled": true,
+      "email": "organiser1@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Organiser",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix",
+        "organiser"
+      ]
+    },
+    {
+      "username": "gate1",
+      "enabled": true,
+      "email": "gate1@example.test",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Gate staff",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-only-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-eztix",
+        "gate"
+      ]
+    }
+  ]
+}

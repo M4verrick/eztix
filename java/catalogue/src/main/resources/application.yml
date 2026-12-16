@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: catalogue
+  config:
+    import: classpath:eztix-common.yml
+eztix:
+  public-get-paths: /api/catalogue/events,/api/catalogue/events/*

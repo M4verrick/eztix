@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: ballot
+  config:
+    import: classpath:eztix-common.yml
+eztix:
+  public-get-paths: /api/ballot/rounds/*,/api/ballot/rounds/*/audit
+  seed-key: ${BALLOT_SEED_KEY}
