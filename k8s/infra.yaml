@@ -149,9 +149,13 @@ spec:
             failureThreshold: 30
           volumeMounts:
             - { name: realm, mountPath: /opt/keycloak/data/import }
+            - { name: theme, mountPath: /opt/keycloak/themes/eztix/login/theme.properties, subPath: theme.properties }
+            - { name: theme, mountPath: /opt/keycloak/themes/eztix/login/resources/css/eztix.css, subPath: eztix.css }
       volumes:
         - name: realm
           configMap: { name: keycloak-realm }
+        - name: theme
+          configMap: { name: keycloak-theme }
 ---
 apiVersion: v1
 kind: Service

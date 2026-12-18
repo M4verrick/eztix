@@ -1,5 +1,8 @@
 {
   "realm": "eztix",
+  "displayName": "EZTix",
+  "displayNameHtml": "EZ<b>Tix</b>",
+  "loginTheme": "eztix",
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": true,

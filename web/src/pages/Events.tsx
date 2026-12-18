@@ -1,12 +1,23 @@
 import { useState, type FormEvent } from "react";
-import { api, ApiError, money, when, type EventT, type Round } from "../api";
+import { api, ApiError, money, period, when, type EventT, type Round } from "../api";
 import { keycloak, login } from "../auth";
 import { countdown, Empty, Link, Loading, navigate, Problem, Stamp, useLoad, useNow } from "../ui";
+import { Poster } from "../Poster";
+import { commitmentKey } from "../replay";
 
 function roundState(r: Round, now: number) {
   if (now < Date.parse(r.opensAt)) return "upcoming" as const;
   if (now < Date.parse(r.closesAt)) return "open" as const;
   return "closed" as const;
+}
+
+/** Events with an open round first, then upcoming rounds, then the rest; by date within each. */
+function byStatus(events: EventT[], now: number) {
+  const rank = (e: EventT) => {
+    const states = e.rounds.map((r) => roundState(r, now));
+    return states.includes("open") ? 0 : states.includes("upcoming") ? 1 : 2;
+  };
+  return [...events].sort((a, b) => rank(a) - rank(b));
 }
 
 export function EventList() {
@@ -16,17 +27,14 @@ export function EventList() {
     <>
       <section className="intro">
         <h1>No queues. No refresh wars.</h1>
-        <p>
-          Put in one request while a sales round is open. When it closes, a published, checkable draw decides the
-          order. Winners get time to pay. Every ticket carries a signed, live code the gate can verify.
-        </p>
+        <p>Request while a sales round is open. When it closes, a draw anyone can check decides who gets the seats.</p>
       </section>
       <h2 className="section-title">On sale</h2>
       {loading && !data && <Loading what="events" />}
       {error && <Problem message={error} retry={reload} />}
       {data && data.length === 0 && <Empty>No events yet. Organisers can add one from the Organiser page.</Empty>}
       <ul className="board">
-        {data?.map((e) => {
+        {data && byStatus(data, now).map((e) => {
           const open = e.rounds.find((r) => roundState(r, now) === "open");
           const next = e.rounds.find((r) => roundState(r, now) === "upcoming");
           const from = e.ticketTypes.length ? Math.min(...e.ticketTypes.map((t) => t.priceCents)) : null;
@@ -37,6 +45,7 @@ export function EventList() {
                   <span>{new Date(e.startsAt).toLocaleDateString("en-SG", { day: "numeric" })}</span>
                   <small>{new Date(e.startsAt).toLocaleDateString("en-SG", { month: "short" })}</small>
                 </span>
+                <Poster name={e.name} />
                 <span className="board-main">
                   <strong>{e.name}</strong>
                   <span className="muted">{e.venue}</span>
@@ -49,13 +58,20 @@ export function EventList() {
                   ) : (
                     <Stamp tone="plain">No open round</Stamp>
                   )}
-                  {from !== null && <span className="muted small">from {money(from)}</span>}
+                  {from !== null && <span className="muted small">{from === 0 && e.ticketTypes.every((t) => !t.priceCents) ? "Free" : `from ${money(from)}`}</span>}
                 </span>
               </Link>
             </li>
           );
         })}
       </ul>
+      <h2 className="section-title">How it works</h2>
+      <ol className="steps">
+        <li><strong>Request</strong><span>One request per account per round, any time before it closes. Being first gives no advantage.</span></li>
+        <li><strong>Draw</strong><span>A random draw sets the order. Its seed is published afterwards, so anyone can replay it.</span></li>
+        <li><strong>Pay</strong><span>Winners get a set time to pay. Unpaid seats go to the next request in the draw.</span></li>
+        <li><strong>Enter</strong><span>Entry codes expire after 30 seconds. Only the first valid scan admits the ticket.</span></li>
+      </ol>
     </>
   );
 }
@@ -67,9 +83,14 @@ export function EventDetail({ id }: { id: string }) {
   if (error || !e) return <Problem message={error ?? "Event not found"} retry={reload} />;
   return (
     <article className="event">
-      <p className="eyebrow">{when(e.startsAt)} · {e.venue}</p>
-      <h1>{e.name}</h1>
-      {e.description && <p className="lede">{e.description}</p>}
+      <header className="event-head">
+        <Poster name={e.name} />
+        <div>
+          <p className="eyebrow">{when(e.startsAt)} · {e.venue}</p>
+          <h1>{e.name}</h1>
+          {e.description && <p className="lede">{e.description}</p>}
+        </div>
+      </header>
 
       <h2 className="section-title">Prices</h2>
       <table className="prices">
@@ -91,9 +112,9 @@ export function EventDetail({ id }: { id: string }) {
           <section key={r.id} className="panel round">
             <div className="round-head">
               <div>
-                <strong>{when(r.opensAt)} → {when(r.closesAt)}</strong>
+                <strong>{period(r.opensAt, r.closesAt)}</strong>
                 <p className="muted small">
-                  Winners get {Math.round(r.paymentWindowSeconds / 60) || "<1"} min to pay. Up to 4 tickets, one request per person.
+                  Winners get {Math.round(r.paymentWindowSeconds / 60) || "<1"} min to pay. Up to 4 tickets, one request per account.
                 </p>
               </div>
               {state === "open" && <Stamp tone="go">Closes in {countdown(Date.parse(r.closesAt) - now)}</Stamp>}
@@ -133,7 +154,10 @@ function RequestForm({ event, round }: { event: EventT; round: Round }) {
     setBusy(true);
     setError(undefined);
     try {
+      // Remember the draw commitment as it was when you entered, so the audit can show it never changed.
+      const { seedCommitment } = await api<{ seedCommitment: string }>(`/api/ballot/rounds/${round.id}`);
       await api(`/api/ballot/rounds/${round.id}/requests`, { method: "POST", body: { ticketTypeId: typeId, quantity: qty } });
+      localStorage.setItem(commitmentKey(round.id), seedCommitment);
       navigate("/requests");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not send your request");

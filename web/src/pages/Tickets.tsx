@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, when, type Ticket } from "../api";
 import { Empty, Link, Loading, navigate, Problem, Stamp, useLoad, useNow } from "../ui";
+import { Poster } from "../Poster";
 
 export function MyTickets() {
   const { data, error, loading, reload } = useLoad(() => api<Ticket[]>("/api/tickets"), []);
@@ -18,8 +19,9 @@ export function MyTickets() {
         </Empty>
       )}
       <ul className="stubs">
-        {data!.map((t) => (
+        {[...data!].sort((a, b) => a.status.localeCompare(b.status)).map((t) => (
           <li key={t.id} className={`stub ticket ${t.status === "USED" ? "used" : ""}`}>
+            <Poster name={t.eventName} />
             <div className="stub-body">
               <p className="eyebrow">{when(t.eventStartsAt)} · {t.venue}</p>
               <h2>{t.eventName}</h2>
@@ -46,6 +48,7 @@ export function MyTickets() {
 function LiveCode({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
   const [code, setCode] = useState<{ code: string; expiresAt: string; img: string }>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const now = useNow(250);
   useEffect(() => {
     let stop = false;
@@ -53,7 +56,10 @@ function LiveCode({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) 
       try {
         const c = await api<{ code: string; expiresAt: string }>(`/api/tickets/${ticket.id}/code`, { method: "POST" });
         const img = await QRCode.toDataURL(c.code, { errorCorrectionLevel: "M", margin: 1, width: 260 });
-        if (!stop) setCode({ ...c, img });
+        if (!stop) {
+          setCode({ ...c, img });
+          setError(undefined);
+        }
       } catch (e) {
         if (!stop) setError(e instanceof ApiError ? e.message : "Could not load the code");
       }
@@ -64,20 +70,25 @@ function LiveCode({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) 
       stop = true;
       clearInterval(t);
     };
-  }, [ticket.id]);
+  }, [ticket.id, attempt]);
 
-  if (error) return <Problem message={error} />;
-  if (!code) return <p className="muted" role="status">Making a fresh code…</p>;
-  const left = Math.max(0, Date.parse(code.expiresAt) - now);
+  const left = code ? Date.parse(code.expiresAt) - now : 0;
   return (
     <div className="live-code">
-      <img src={code.img} alt="Entry QR code. Show this at the gate." width={260} height={260} />
-      <div className="drain" aria-hidden="true"><span style={{ transform: `scaleX(${left / 30000})` }} /></div>
-      <p className="small muted" aria-live="polite">Live code · refreshes automatically · valid {Math.ceil(left / 1000)} s</p>
-      <details>
-        <summary className="small">Copy code as text</summary>
-        <textarea readOnly rows={3} value={code.code} onFocus={(e) => e.currentTarget.select()} aria-label="Entry code text" />
-      </details>
+      {left > 0 ? (
+        <>
+          <img src={code!.img} alt="Entry QR code. Show this at the gate." width={260} height={260} />
+          <div className="drain" aria-hidden="true"><span style={{ transform: `scaleX(${left / 30000})` }} /></div>
+          <p className="small muted">Live code · refreshes by itself · valid {Math.ceil(left / 1000)} s</p>
+          <details>
+            <summary className="small">Copy code as text</summary>
+            <textarea readOnly rows={3} value={code!.code} onFocus={(e) => e.currentTarget.select()} aria-label="Entry code text" />
+          </details>
+        </>
+      ) : (
+        !error && <p className="muted" role="status">Making a fresh code…</p>
+      )}
+      {error && <Problem message={error} retry={() => setAttempt((n) => n + 1)} />}
       <button className="quiet" onClick={onClose}>Hide code</button>
     </div>
   );
@@ -86,8 +97,9 @@ function LiveCode({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) 
 function Transfer({ ticket, onDone }: { ticket: Ticket; onDone: () => void }) {
   const [link, setLink] = useState<string>();
   const [error, setError] = useState<string>();
+  const [asking, setAsking] = useState(false);
   async function start() {
-    if (!confirm("Create a one-time transfer link? Whoever claims it gets this ticket, and your codes stop working.")) return;
+    setAsking(false);
     try {
       const r = await api<{ claimPath: string }>(`/api/tickets/${ticket.id}/transfer`, { method: "POST" });
       setLink(location.origin + r.claimPath);
@@ -107,9 +119,20 @@ function Transfer({ ticket, onDone }: { ticket: Ticket; onDone: () => void }) {
       </div>
     );
   }
+  if (asking) {
+    return (
+      <div className="ask" role="group" aria-label="Confirm transfer">
+        <p>Whoever claims the link gets this ticket. Your codes stop working at the gate a few seconds later.</p>
+        <div className="actions">
+          <button className="primary" autoFocus onClick={start}>Create the link</button>
+          <button className="quiet" onClick={() => setAsking(false)}>Keep my ticket</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <>
-      <button className="quiet" onClick={start}>{ticket.transferPending ? "New transfer link" : "Transfer"}</button>
+      <button className="quiet" onClick={() => setAsking(true)}>{ticket.transferPending ? "New transfer link" : "Transfer"}</button>
       {ticket.transferPending && <span className="muted small">A transfer link is waiting to be claimed.</span>}
       {error && <p className="error" role="alert">{error}</p>}
     </>
@@ -141,7 +164,7 @@ export function Claim({ token }: { token: string }) {
         <p>This ticket is already yours. Send the link to the person you want to give it to.</p>
       ) : p.claimable ? (
         <>
-          <p>Claiming moves the ticket into your wallet with a new code. The sender's old codes, and any screenshots of them, stop working.</p>
+          <p>Claiming moves the ticket into your wallet with a new code. Within a few seconds the sender's old codes, and any screenshots of them, stop working at the gate.</p>
           <button className="primary" disabled={state.busy} onClick={claim}>Claim this ticket</button>
         </>
       ) : (

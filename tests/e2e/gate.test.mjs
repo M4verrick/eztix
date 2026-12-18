@@ -42,7 +42,7 @@ test("forged, wrong-event and expired codes are refused", async () => {
   assert.equal((await e.scan(await e.code("buyer7", ticket.id), eventId)).result, "ADMITTED", "the live code still works");
 });
 
-test("after an official transfer the old owner's code (or screenshot) fails and the new owner's works", async () => {
+test("after a transfer the old owner's code fails and the new owner's works", async () => {
   const { ticket, eventId } = await oneTicket("buyer8");
   const oldCode = await e.code("buyer8", ticket.id);
   const { claimPath } = await e.ok("buyer8", "POST", `/api/tickets/${ticket.id}/transfer`);
@@ -55,4 +55,36 @@ test("after an official transfer the old owner's code (or screenshot) fails and 
     e.sql("verify_db", `SELECT version FROM gate_tickets WHERE ticket_id = '${ticket.id}'`) === "2");
   assert.equal((await e.scan(oldCode, eventId)).result, "TRANSFERRED");
   assert.equal((await e.scan(await e.code("buyer1", ticket.id), eventId)).result, "ADMITTED");
+});
+
+test("a transfer that reaches the gate before the ticket itself still wins", async () => {
+  const { ticket, eventId } = await oneTicket("buyer2");
+  await e.until("verify to know the ticket", async () => e.sql("verify_db", `SELECT count(*) FROM gate_tickets WHERE ticket_id = '${ticket.id}'`) === "1");
+  e.sql("verify_db", `DELETE FROM gate_tickets WHERE ticket_id = '${ticket.id}'`); // as if ticket.issued had not arrived yet
+  const oldCode = await e.code("buyer2", ticket.id);
+  const { claimPath } = await e.ok("buyer2", "POST", `/api/tickets/${ticket.id}/transfer`);
+  await e.ok("buyer3", "POST", `/api/claims/${claimPath.split("/").pop()}`);
+  const processed = (id) => e.until("verify to process the event", async () =>
+    e.sql("verify_db", `SELECT count(*) FROM processed_events WHERE event_id = '${id}'`) === "1");
+  await processed(e.sql("ticket_db", `SELECT id FROM outbox WHERE topic = 'ticket.transferred' AND payload->'data'->>'ticketId' = '${ticket.id}'`));
+
+  // Now ticket.issued arrives, late (re-published with a new event id).
+  await processed(e.sql("ticket_db", `WITH n AS (SELECT gen_random_uuid() AS id)
+    INSERT INTO outbox (id, topic, msg_key, payload)
+    SELECT n.id, topic, msg_key, jsonb_set(payload, '{id}', to_jsonb(n.id::text)) FROM outbox, n
+    WHERE topic = 'ticket.issued' AND payload->'data'->'tickets' @> '[{"ticketId": "${ticket.id}"}]' RETURNING id`));
+  assert.equal((await e.scan(oldCode, eventId)).result, "TRANSFERRED");
+  assert.equal((await e.scan(await e.code("buyer3", ticket.id), eventId)).result, "ADMITTED");
+});
+
+test("a new owner's code scanned before the gate hears of the transfer asks staff to wait", async () => {
+  const { ticket, eventId } = await oneTicket("buyer4");
+  const { claimPath } = await e.ok("buyer4", "POST", `/api/tickets/${ticket.id}/transfer`);
+  await e.ok("buyer5", "POST", `/api/claims/${claimPath.split("/").pop()}`);
+  await e.until("verify to see the transfer", async () =>
+    e.sql("verify_db", `SELECT version FROM gate_tickets WHERE ticket_id = '${ticket.id}'`) === "2");
+  e.sql("verify_db", `UPDATE gate_tickets SET version = 1 WHERE ticket_id = '${ticket.id}'`); // as if the transfer were still on its way
+  const c = await e.code("buyer5", ticket.id);
+  assert.equal((await e.scan(c, eventId)).result, "TRANSFER_PENDING");
+  assert.equal((await e.ok(null, "POST", "/api/verify/check", { code: c })).genuine, false);
 });

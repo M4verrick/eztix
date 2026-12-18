@@ -60,6 +60,7 @@ export function useNow(ms = 1000) {
 export function countdown(msLeft: number) {
   if (msLeft <= 0) return "0:00";
   const s = Math.floor(msLeft / 1000);
+  if (s >= 86_400) return `${Math.floor(s / 86_400)} d ${Math.floor((s % 86_400) / 3600)} h`;
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }

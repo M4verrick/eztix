@@ -55,6 +55,10 @@ public class OrderEngine {
                             a.ticketTypeId(), a.ticketTypeName(), a.quantity(), a.unitPriceCents(),
                             Math.multiplyExact(a.unitPriceCents(), (long) a.quantity()), a.customerSub(), a.customerEmail(), a.payBy())
                     .update();
+            if (a.unitPriceCents() == 0) {
+                // Free tickets: nothing to pay, so the order is paid as soon as it exists.
+                find(a.requestId(), "request_id").filter(o -> o.status().equals("AWAITING_PAYMENT")).ifPresent(o -> markPaid(o, null));
+            }
         });
     }
 
@@ -67,10 +71,7 @@ public class OrderEngine {
     public void onPaymentSucceeded(ConsumerRecord<String, String> record) {
         inbox.handle(record, data -> {
             var p = inbox.read(data, PaymentSucceeded.class);
-            Optional<OrderRow> found = db.sql("""
-                    SELECT id, request_id, event_id, event_name, venue, event_starts_at, ticket_type_id, ticket_type_name, quantity,
-                           total_cents, customer_sub, customer_email, status, pay_by, payment_id
-                    FROM orders WHERE id = ? FOR UPDATE""").param(p.orderId()).query(OrderRow.class).optional();
+            Optional<OrderRow> found = find(p.orderId(), "id");
             String reason = null;
             if (found.isEmpty()) reason = "unknown order";
             else if (p.paymentId().equals(found.get().paymentId())) return; // same payment again: already recorded
@@ -84,22 +85,33 @@ public class OrderEngine {
                         Map.of("paymentId", p.paymentId(), "orderId", p.orderId(), "reason", reason));
                 return;
             }
-            var o = found.get();
-            db.sql("UPDATE orders SET status = 'PAID', payment_id = ?, paid_at = now() WHERE id = ?").params(p.paymentId(), o.id()).update();
-            var paid = new HashMap<String, Object>();
-            paid.put("orderId", o.id());
-            paid.put("requestId", o.requestId());
-            paid.put("eventId", o.eventId());
-            paid.put("eventName", o.eventName());
-            paid.put("venue", o.venue());
-            paid.put("eventStartsAt", o.eventStartsAt());
-            paid.put("ticketTypeId", o.ticketTypeId());
-            paid.put("ticketTypeName", o.ticketTypeName());
-            paid.put("quantity", o.quantity());
-            paid.put("customerSub", o.customerSub());
-            paid.put("customerEmail", o.customerEmail());
-            outbox.publish("order.paid", o.id().toString(), paid);
+            markPaid(found.get(), p.paymentId());
         });
+    }
+
+    private Optional<OrderRow> find(UUID id, String column) {
+        return db.sql("""
+                SELECT id, request_id, event_id, event_name, venue, event_starts_at, ticket_type_id, ticket_type_name, quantity,
+                       total_cents, customer_sub, customer_email, status, pay_by, payment_id
+                FROM orders WHERE %s = ? FOR UPDATE""".formatted(column)).param(id).query(OrderRow.class).optional();
+    }
+
+    private void markPaid(OrderRow o, UUID paymentId) {
+        db.sql("UPDATE orders SET status = 'PAID', payment_id = ?, paid_at = now() WHERE id = ?").params(paymentId, o.id()).update();
+        var paid = new HashMap<String, Object>();
+        paid.put("orderId", o.id());
+        paid.put("requestId", o.requestId());
+        paid.put("eventId", o.eventId());
+        paid.put("eventName", o.eventName());
+        paid.put("venue", o.venue());
+        paid.put("eventStartsAt", o.eventStartsAt());
+        paid.put("ticketTypeId", o.ticketTypeId());
+        paid.put("ticketTypeName", o.ticketTypeName());
+        paid.put("quantity", o.quantity());
+        paid.put("totalCents", o.totalCents());
+        paid.put("customerSub", o.customerSub());
+        paid.put("customerEmail", o.customerEmail());
+        outbox.publish("order.paid", o.id().toString(), paid);
     }
 
     record Expired(UUID id, UUID requestId) {}

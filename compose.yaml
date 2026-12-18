@@ -91,6 +91,7 @@ services:
       JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=60
     volumes:
       - ./infra/keycloak/realm-eztix.json:/opt/keycloak/data/import/realm-eztix.json:ro
+      - ./infra/keycloak/themes/eztix:/opt/keycloak/themes/eztix:ro
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
       interval: 5s

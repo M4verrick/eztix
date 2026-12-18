@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec;
  * 3. The seed is revealed after the draw. Anyone can check SHA-256(seed) matches the
  *    commitment and recompute the order from the published request ids.
  *
- * Honest limit: the operator holds the server key, so it knows each seed before the draw.
+ * Limit: the operator holds the server key, so it knows each seed before the draw.
  */
 public final class Draw {
     private Draw() {}

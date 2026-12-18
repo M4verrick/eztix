@@ -16,3 +16,7 @@ configMapGenerator:
     files: [init.sh=../infra/postgres/init.sh]
   - name: keycloak-realm
     files: [realm-eztix.json=../infra/keycloak/realm-eztix.json]
+  - name: keycloak-theme
+    files:
+      - theme.properties=../infra/keycloak/themes/eztix/login/theme.properties
+      - eztix.css=../infra/keycloak/themes/eztix/login/resources/css/eztix.css

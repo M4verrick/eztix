@@ -1,6 +1,7 @@
 // Helpers for the end-to-end tests. They talk to the running stack only through the gateway,
 // exactly like the website, plus `docker compose exec` where a test needs to fake a fault.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 export const BASE = process.env.EZTIX_URL ?? "http://127.0.0.1:8088";
@@ -53,7 +54,7 @@ export async function until(what, fn, ms = 30_000) {
   }
 }
 
-const iso = (msFromNow) => new Date(Date.now() + msFromNow).toISOString();
+export const iso = (msFromNow) => new Date(Date.now() + msFromNow).toISOString();
 
 /**
  * Creates an event with one ticket type and a round that is open now and closes in `closeInMs`.
@@ -102,16 +103,18 @@ export const scanWhenSynced = (c, eventId) =>
     return r.result !== "UNKNOWN_TICKET" && r;
   });
 
-/** Runs SQL in one service's own database (used only to simulate faults). EZTIX_SQL=kubectl targets the k8s copy. */
-export function sql(db, query) {
-  const psql = ["psql", "-U", "postgres", "-d", db, "-tAc", query];
-  const [cmd, ...args] = process.env.EZTIX_SQL === "kubectl"
-    ? ["kubectl", "-n", "eztix", "exec", "postgres-0", "--", ...psql]
-    : ["docker", "compose", "exec", "-T", "postgres", ...psql];
-  return execFileSync(cmd, args, {
-    cwd: fileURLToPath(new URL("../..", import.meta.url)), encoding: "utf8",
-  }).trim();
+function psql(db, query) {
+  const args = ["psql", "-qtA", "-U", "postgres", "-d", db, "-c", query];
+  const [cmd, ...rest] = process.env.EZTIX_SQL === "kubectl"
+    ? ["kubectl", "-n", "eztix", "exec", "postgres-0", "--", ...args]
+    : ["docker", "compose", "exec", "-T", "postgres", ...args];
+  return [cmd, rest, { cwd: fileURLToPath(new URL("../..", import.meta.url)), encoding: "utf8" }];
 }
+
+/** Runs SQL in one service's own database (used only to simulate faults). EZTIX_SQL=kubectl targets the k8s copy. */
+export const sql = (db, query) => execFileSync(...psql(db, query)).trim();
+/** Same, without waiting: for holding a lock while the test does something else. */
+export const sqlInBackground = (db, query) => promisify(execFile)(...psql(db, query));
 
 /** Lists Mailpit messages for an address. */
 export async function inbox(address) {

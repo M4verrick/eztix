@@ -84,30 +84,38 @@ func (a *app) onIssued(ctx context.Context, tx pgx.Tx, data json.RawMessage) err
 		return err
 	}
 	for _, t := range in.Tickets {
-		if _, err := tx.Exec(ctx, `INSERT INTO gate_tickets (ticket_id, event_id, event_name, version)
-			VALUES ($1, $2, $3, $4) ON CONFLICT (ticket_id) DO NOTHING`, t.TicketID, in.EventID, in.EventName, t.Version); err != nil {
+		if err := upsertTicket(ctx, tx, t.TicketID, in.EventID, in.EventName, t.Version); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// upsertTicket records a ticket at the gate, keeping the highest version seen. ticket.issued and
+// ticket.transferred come from different topics, so a transfer can arrive before the issue.
+func upsertTicket(ctx context.Context, tx pgx.Tx, ticketID, eventID, eventName string, version int) error {
+	_, err := tx.Exec(ctx, `INSERT INTO gate_tickets (ticket_id, event_id, event_name, version) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (ticket_id) DO UPDATE SET version = GREATEST(gate_tickets.version, EXCLUDED.version)`,
+		ticketID, eventID, eventName, version)
+	return err
+}
+
 func (a *app) onTransferred(ctx context.Context, tx pgx.Tx, data json.RawMessage) error {
 	var in struct {
-		TicketID string `json:"ticketId"`
-		Version  int    `json:"version"`
+		TicketID  string `json:"ticketId"`
+		EventID   string `json:"eventId"`
+		EventName string `json:"eventName"`
+		Version   int    `json:"version"`
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
-	// GREATEST: if two transfers arrive out of order, the newer version still wins.
-	_, err := tx.Exec(ctx, `UPDATE gate_tickets SET version = GREATEST(version, $2) WHERE ticket_id = $1`, in.TicketID, in.Version)
-	return err
+	return upsertTicket(ctx, tx, in.TicketID, in.EventID, in.EventName, in.Version)
 }
 
 // Result is what the gate screen shows.
 type Result struct {
-	Result     string     `json:"result"` // ADMITTED, ALREADY_USED, EXPIRED_CODE, WRONG_EVENT, TRANSFERRED, INVALID, UNKNOWN_TICKET
+	Result     string     `json:"result"` // ADMITTED, ALREADY_USED, EXPIRED_CODE, WRONG_EVENT, TRANSFERRED, TRANSFER_PENDING, INVALID, UNKNOWN_TICKET
 	TicketID   string     `json:"ticketId,omitempty"`
 	EventName  string     `json:"eventName,omitempty"`
 	AdmittedAt *time.Time `json:"admittedAt,omitempty"`
@@ -131,6 +139,8 @@ func lookup(ctx context.Context, q interface {
 		r.Result = "ALREADY_USED"
 	case c.Version < version:
 		r.Result = "TRANSFERRED" // an old owner's code (or a screenshot of it)
+	case c.Version > version:
+		r.Result = "TRANSFER_PENDING" // a new owner's code; the transfer has not reached the gate yet
 	default:
 		r.Result = "VALID"
 	}

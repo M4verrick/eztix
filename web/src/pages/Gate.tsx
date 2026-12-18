@@ -10,12 +10,18 @@ const VERDICT: Record<string, { tone: "go" | "stop" | "wait"; title: string; hel
   WRONG_EVENT: { tone: "stop", title: "Wrong event", help: "This ticket is for a different event." },
   TRANSFERRED: { tone: "stop", title: "Transferred away", help: "This code belongs to an old owner. The ticket now belongs to someone else." },
   INVALID: { tone: "stop", title: "Not genuine", help: "The signature does not check out. Do not admit." },
+  TRANSFER_PENDING: { tone: "wait", title: "Just transferred", help: "This ticket changed hands moments ago. Wait a few seconds and scan again." },
   UNKNOWN_TICKET: { tone: "wait", title: "Not recognised yet", help: "Signed correctly but not synced to the gate. Send to the help desk." },
 };
 
-/** Opens the camera and reports the first QR code it sees, if the browser has BarcodeDetector. */
-function Camera({ onCode }: { onCode: (code: string) => void }) {
+/**
+ * Opens the camera and reports QR codes, if the browser has BarcodeDetector. After a scan it
+ * waits for the code to leave the frame, so a ticket held in front of the camera is read once.
+ */
+function Camera({ onCode }: { onCode: (code: string) => Promise<void> }) {
   const video = useRef<HTMLVideoElement>(null);
+  const handler = useRef(onCode);
+  handler.current = onCode;
   const [error, setError] = useState<string>();
   useEffect(() => {
     let stream: MediaStream | undefined;
@@ -30,14 +36,19 @@ function Camera({ onCode }: { onCode: (code: string) => void }) {
         return video.current!.play();
       })
       .then(() => {
-        let last = "";
+        let ready = true, emptyFrames = 0, busy = false;
         timer = setInterval(async () => {
-          const found = await detector.detect(video.current!).catch(() => []);
-          const code = found[0]?.rawValue;
-          if (code && code !== last) {
-            last = code;
-            onCode(code);
+          if (busy) return;
+          const code = (await detector.detect(video.current!).catch(() => []))[0]?.rawValue;
+          if (!code) {
+            if (++emptyFrames >= 3) ready = true;
+            return;
           }
+          emptyFrames = 0;
+          if (!ready) return;
+          ready = false;
+          busy = true;
+          await handler.current(code).finally(() => (busy = false));
         }, 300);
       })
       .catch(() => setError("Camera not available. Paste the code instead."));
@@ -45,7 +56,7 @@ function Camera({ onCode }: { onCode: (code: string) => void }) {
       clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onCode]);
+  }, []);
   return error ? <p className="error">{error}</p> : <video ref={video} className="camera" muted playsInline aria-label="Camera preview" />;
 }
 
@@ -85,7 +96,7 @@ export function GateScanner() {
         <label>
           Admitting for
           <select value={eventId} onChange={(e) => setEventId(e.target.value)}>
-            {events.data!.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            {events.data!.map((e) => <option key={e.id} value={e.id}>{new Date(e.startsAt).toLocaleString("en-SG", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {e.name}</option>)}
           </select>
         </label>
         <label>
@@ -137,8 +148,9 @@ export function CheckTicket() {
   const explain: Record<string, string> = {
     VALID: "Genuine and unused. This does not admit it; only the gate can.",
     ALREADY_USED: "This ticket has already been used to enter.",
-    EXPIRED_CODE: "Codes expire 30 seconds after they are made, so a screenshot or photo cannot be checked. A real ticket lives in the owner's wallet; ask them to transfer it to you officially.",
+    EXPIRED_CODE: "Entry codes expire after 30 seconds, so an old screenshot or photo cannot be checked. Ask the owner to transfer the ticket to you instead.",
     TRANSFERRED: "This code is from an old owner. The ticket has since been transferred to someone else.",
+    TRANSFER_PENDING: "This ticket was transferred moments ago. Check again in a few seconds.",
     INVALID: "Not a genuine EZTix code.",
     UNKNOWN_TICKET: "Signed by EZTix but not recognised yet. Try again in a minute.",
   };

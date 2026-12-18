@@ -4,3 +4,14 @@ dist/
 target/
 *.log
 tests/e2e/.out/
+.env.*
+!.env.example
+*.keystore
+*.p12
+*.jks
+*.pem
+*.key
+.DS_Store
+coverage/
+playwright-report/
+test-results/

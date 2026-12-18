@@ -51,6 +51,8 @@ test("a payment that arrives after expiry is refunded, never turned into a ticke
   assert.equal((await e.ok("buyer4", "GET", `/api/orders/${order.id}`)).status, "EXPIRED");
   assert.ok(!(await e.ok("buyer4", "GET", "/api/tickets")).some((t) => t.orderId === order.id), "no ticket issued");
   await e.until("refund email", async () => (await e.inbox("buyer4@example.test")).some((m) => m.Subject === "Refund issued"));
+  const mail = await e.inbox("buyer4@example.test");
+  assert.ok(!mail.some((m) => m.Subject === "Payment received" && m.Snippet.includes(order.eventName)), "no receipt for a rejected payment");
 });
 
 test("a declined card charges nothing and can be retried", async () => {
@@ -68,4 +70,48 @@ test("a declined card charges nothing and can be retried", async () => {
   const again = await e.call("buyer5", "POST", `/api/payments/sessions/${s.sessionId}/pay`, { outcome: "success" });
   assert.equal(again.body.status, "SUCCEEDED", "paying twice is a no-op");
   await e.ticketsFor("buyer5", order.id, 1);
+});
+
+test("a request that races the draw is refused, not left out of it", async () => {
+  const r = await e.setupRound({ seats: 2, closeInMs: 60_000 });
+  // Hold the round the way the draw does, and mark it drawn while a request is in flight.
+  const draw = e.sqlInBackground("ballot_db", `BEGIN; SELECT id FROM rounds WHERE id = '${r.roundId}' FOR UPDATE;
+    SELECT pg_sleep(2); UPDATE rounds SET status = 'DRAWN', drawn_at = now() WHERE id = '${r.roundId}'; COMMIT;`);
+  await e.sleep(500);
+  const res = await e.request("buyer3", r.roundId, r.typeId, 1);
+  await draw;
+  assert.equal(res.status, 409);
+  assert.equal(e.sql("ballot_db", `SELECT count(*) FROM requests WHERE round_id = '${r.roundId}'`), "0");
+});
+
+test("free tickets are issued without a checkout", async () => {
+  const r = await e.setupRound({ seats: 2, priceCents: 0 });
+  const req = await e.request("buyer6", r.roundId, r.typeId, 2);
+  await e.waitDrawn(r.roundId);
+  const order = await e.orderFor("buyer6", req.body.id);
+  await e.ticketsFor("buyer6", order.id, 2);
+  assert.equal((await e.ok("buyer6", "GET", `/api/orders/${order.id}`)).status, "PAID");
+});
+
+test("rounds created at the same moment never promise more seats than exist", async () => {
+  const ev = await e.ok("organiser1", "POST", "/api/catalogue/events", {
+    name: `Capacity ${Math.random().toString(36).slice(2, 7)}`, venue: "Test Hall", startsAt: e.iso(30 * 86400_000), description: "e2e",
+  });
+  const type = await e.ok("organiser1", "POST", `/api/catalogue/events/${ev.id}/ticket-types`, { name: "Standard", priceCents: 5000, quantity: 5 });
+  const round = { opensAt: e.iso(60_000), closesAt: e.iso(120_000), paymentWindowSeconds: 600, allocations: [{ ticketTypeId: type.id, quantity: 3 }] };
+  const results = await Promise.all(Array.from({ length: 8 }, () => e.call("organiser1", "POST", `/api/catalogue/events/${ev.id}/rounds`, round)));
+  assert.equal(results.filter((r) => r.status === 201).length, 1, JSON.stringify(results.map((r) => r.status)));
+});
+
+test("once every offer is paid, the rest of the waitlist is told it was unsuccessful", async () => {
+  const r = await e.setupRound({ seats: 1 });
+  const ids = {};
+  for (const u of ["buyer1", "buyer2"]) ids[u] = (await e.request(u, r.roundId, r.typeId, 1)).body.id;
+  await e.waitDrawn(r.roundId);
+  const mine = async (u) => (await e.ok(u, "GET", "/api/ballot/requests/mine")).find((q) => q.id === ids[u]);
+  const [winner, loser] = (await mine("buyer1")).status === "ALLOCATED" ? ["buyer1", "buyer2"] : ["buyer2", "buyer1"];
+  assert.equal((await mine(loser)).status, "WAITLISTED");
+  await e.pay(winner, (await e.orderFor(winner, ids[winner])).id);
+  await e.until("the waitlist to close", async () => (await mine(loser)).status === "UNSUCCESSFUL");
+  assert.equal((await mine(winner)).status, "PAID");
 });

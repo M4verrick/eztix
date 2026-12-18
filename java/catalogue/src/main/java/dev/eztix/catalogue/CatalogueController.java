@@ -148,12 +148,15 @@ public class CatalogueController {
         if (in.paymentWindowSeconds() < 10 || in.paymentWindowSeconds() > 7 * 86400) throw bad("paymentWindowSeconds must be between 10 and 604800");
         if (in.allocations() == null || in.allocations().isEmpty()) throw bad("allocations must list at least one ticket type");
 
-        // Lock this event's ticket types so two rounds created at once cannot both take the same stock.
+        // Lock this event's ticket types first, then count what is allocated in a separate statement.
+        // A statement that waits for the lock keeps its old snapshot, so counting in the same statement
+        // would miss allocations committed by the round that held the lock.
+        db.sql("SELECT id FROM ticket_types WHERE event_id = ? FOR UPDATE").param(eventId).query(UUID.class).list();
         Map<UUID, TypeRow> types = new HashMap<>();
         db.sql("""
                 SELECT t.id, t.name, t.price_cents, t.quantity,
                        coalesce((SELECT sum(a.quantity) FROM round_allocations a WHERE a.ticket_type_id = t.id), 0) AS already_allocated
-                FROM ticket_types t WHERE t.event_id = ? FOR UPDATE""")
+                FROM ticket_types t WHERE t.event_id = ?""")
                 .param(eventId).query(TypeRow.class).list().forEach(t -> types.put(t.id(), t));
 
         var id = UUID.randomUUID();

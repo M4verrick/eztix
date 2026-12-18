@@ -36,9 +36,8 @@ CREATE TABLE IF NOT EXISTS failed_events (
 );
 `
 
-// Open connects (retrying while Postgres starts) and runs the schema.
-// ponytail: idempotent CREATE IF NOT EXISTS instead of a migration tool; add
-// golang-migrate when a schema needs to change after first release.
+// Open connects (retrying while Postgres starts) and runs the schema. Schemas are idempotent
+// CREATE IF NOT EXISTS scripts; a change to an existing table would need a migration tool.
 func Open(ctx context.Context, url, schema string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {

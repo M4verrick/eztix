@@ -64,8 +64,8 @@ public class BallotEngine {
                             r.paymentWindowSeconds(), Draw.commitment(seed(r.roundId())))
                     .update();
             for (var t : r.ticketTypes()) {
-                db.sql("INSERT INTO round_stock (round_id, ticket_type_id, name, price_cents, remaining) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-                        .params(r.roundId(), t.ticketTypeId(), t.name(), t.priceCents(), t.quantity()).update();
+                db.sql("INSERT INTO round_stock (round_id, ticket_type_id, name, price_cents, remaining, initial) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+                        .params(r.roundId(), t.ticketTypeId(), t.name(), t.priceCents(), t.quantity(), t.quantity()).update();
             }
         });
     }
@@ -122,6 +122,7 @@ public class BallotEngine {
             }
         }
         db.sql("UPDATE rounds SET status = 'DRAWN', drawn_at = now() WHERE id = ?").param(round.id()).update();
+        closeWaitlist(round.id());
         log.info("drew round {}: {} requests, {} allocated", round.id(), requests.size(), won.size());
         return true;
     }
@@ -159,7 +160,34 @@ public class BallotEngine {
                 publishAllocated(round, r, stock.get(r.ticketTypeId()), payBy);
                 log.info("offered released seats in round {} to request at draw position {}", roundId, r.drawPosition());
             }
+            closeWaitlist(roundId);
         });
+    }
+
+    // ---- order.paid: the seats are sold for good ----
+    record OrderPaid(UUID requestId) {}
+
+    @KafkaListener(topics = "order.paid")
+    public void onOrderPaid(ConsumerRecord<String, String> record) {
+        inbox.handle(record, data -> {
+            var roundId = db.sql("UPDATE requests SET status = 'PAID', decided_at = now() WHERE id = ? AND status = 'ALLOCATED' RETURNING round_id")
+                    .param(inbox.read(data, OrderPaid.class).requestId()).query(UUID.class).optional();
+            roundId.ifPresent(this::closeWaitlist);
+        });
+    }
+
+    /**
+     * Seats only come back when an offer expires. Once no offer in the round is still waiting for
+     * payment, nobody left on the waitlist can win, so they get a final answer.
+     */
+    private void closeWaitlist(UUID roundId) {
+        lockStock(roundId); // serialises with re-offers for the same round
+        int closed = db.sql("""
+                UPDATE requests SET status = 'UNSUCCESSFUL', decided_at = now()
+                WHERE round_id = ? AND status = 'WAITLISTED'
+                  AND NOT EXISTS (SELECT 1 FROM requests WHERE round_id = ? AND status = 'ALLOCATED')""")
+                .params(roundId, roundId).update();
+        if (closed > 0) log.info("closed the waitlist in round {}: {} requests unsuccessful", roundId, closed);
     }
 
     // ---- helpers ----

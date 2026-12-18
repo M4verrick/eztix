@@ -35,7 +35,7 @@ export type Round = { id: string; opensAt: string; closesAt: string; paymentWind
 export type EventT = { id: string; name: string; venue: string; startsAt: string; description: string; ticketTypes: TicketType[]; rounds: Round[] };
 export type BallotRequest = {
   id: string; roundId: string; eventId: string; eventName: string; eventStartsAt: string; ticketTypeId: string; ticketTypeName: string;
-  quantity: number; unitPriceCents: number; status: "PENDING" | "ALLOCATED" | "WAITLISTED" | "EXPIRED"; drawPosition: number | null; closesAt: string;
+  quantity: number; unitPriceCents: number; status: "PENDING" | "ALLOCATED" | "PAID" | "WAITLISTED" | "EXPIRED" | "UNSUCCESSFUL"; drawPosition: number | null; closesAt: string;
 };
 export type Order = {
   id: string; requestId: string; eventId: string; eventName: string; venue: string; eventStartsAt: string; ticketTypeName: string;
@@ -50,10 +50,16 @@ export type ScanResult = { result: string; ticketId?: string; eventName?: string
 export type Audit = {
   round: { id: string; eventId: string; eventName: string; opensAt: string; closesAt: string; status: string; seedCommitment: string; drawnAt: string | null; requestCount: number };
   seed: string | null; method: string;
+  stock: { ticketTypeId: string; name: string; seats: number }[];
   entries: { requestId: string; ticketTypeId: string; quantity: number; drawPosition: number; result: string }[];
 };
 
 export const money = (cents: number) =>
-  new Intl.NumberFormat("en-SG", { style: "currency", currency: "SGD" }).format(cents / 100);
+  cents === 0 ? "Free" : new Intl.NumberFormat("en-SG", { style: "currency", currency: "SGD" }).format(cents / 100);
+/** "Thu, 17 Dec, 8:20 am – 8:24 am", repeating the date only when the round ends on another day. */
+export const period = (from: string, to: string) =>
+  new Date(from).toDateString() === new Date(to).toDateString()
+    ? `${when(from)} – ${new Date(to).toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit" })}`
+    : `${when(from)} – ${when(to)}`;
 export const when = (iso: string) =>
-  new Date(iso).toLocaleString("en-SG", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleString("en-SG", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });

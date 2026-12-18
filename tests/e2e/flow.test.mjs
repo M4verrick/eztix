@@ -65,9 +65,9 @@ test("roles and tokens are enforced", async () => {
   assert.equal(res.status, 401, "a token with a broken signature is refused");
 });
 
-test("the draw order can be recomputed from the published seed", async () => {
+test("the draw can be replayed from the published audit", async () => {
   const r = await e.setupRound({ seats: 3 });
-  for (const u of ["buyer5", "buyer6", "buyer7", "buyer8"]) await e.request(u, r.roundId, r.typeId, 1);
+  for (const [u, n] of [["buyer5", 2], ["buyer6", 1], ["buyer7", 2], ["buyer8", 1]]) await e.request(u, r.roundId, r.typeId, n);
   const before = await e.ok(null, "GET", `/api/ballot/rounds/${r.roundId}/audit`);
   assert.equal(before.seed, null, "seed is secret until the draw");
   const commitment = before.round.seedCommitment;
@@ -77,9 +77,14 @@ test("the draw order can be recomputed from the published seed", async () => {
   assert.equal(a.round.seedCommitment, commitment, "commitment did not change");
   assert.equal(createHash("sha256").update(seed).digest("hex"), commitment);
   const recomputed = a.entries
-    .map((x) => ({ id: x.requestId, k: createHmac("sha256", seed).update(x.requestId).digest("hex") }))
-    .sort((x, y) => (x.k < y.k ? -1 : 1))
-    .map((x) => x.id);
-  assert.deepEqual(recomputed, [...a.entries].sort((x, y) => x.drawPosition - y.drawPosition).map((x) => x.requestId));
-  assert.equal(a.entries.filter((x) => x.result === "ALLOCATED").length, 3);
+    .map((x) => ({ ...x, k: createHmac("sha256", seed).update(x.requestId).digest("hex") }))
+    .sort((x, y) => (x.k < y.k ? -1 : 1));
+  assert.deepEqual(recomputed.map((x) => x.requestId), [...a.entries].sort((x, y) => x.drawPosition - y.drawPosition).map((x) => x.requestId));
+  assert.deepEqual(a.stock, [{ ticketTypeId: r.typeId, name: "Standard", seats: 3 }]);
+  let left = a.stock[0].seats;
+  for (const x of recomputed) {
+    const fits = x.quantity <= left;
+    if (fits) left -= x.quantity;
+    assert.equal(x.result, fits ? "ALLOCATED" : "NOT_ALLOCATED", `position ${x.drawPosition}`);
+  }
 });

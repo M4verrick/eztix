@@ -19,6 +19,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -122,6 +123,9 @@ func Consume(ctx context.Context, pool *pgxpool.Pool, cl *kgo.Client, handlers m
 			slog.Warn("kafka fetch", "topic", topic, "err", err)
 		})
 		fetches.EachRecord(func(rec *kgo.Record) { handle(ctx, pool, rec, handlers[rec.Topic]) })
+		if ctx.Err() != nil {
+			return // shutting down mid-batch: commit nothing, so unfinished events are redelivered
+		}
 		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("kafka commit", "err", err)
 		}
@@ -151,8 +155,27 @@ func handle(ctx context.Context, pool *pgxpool.Pool, rec *kgo.Record, h Handler)
 	if err == nil || ctx.Err() != nil {
 		return
 	}
-	// ponytail: park poison events in failed_events and move on; add a replay command when needed.
-	slog.Error("event parked in failed_events", "topic", rec.Topic, "err", err)
-	_, _ = pool.Exec(ctx, `INSERT INTO failed_events (topic, payload, error) VALUES ($1, $2, $3)`,
-		rec.Topic, string(rec.Value), err.Error())
+	// Park the event so one bad message cannot block the partition. There is no replay command yet.
+	slog.Error("parking event in failed_events", "topic", rec.Topic, "err", err)
+	park(ctx, pool, time.Second, rec.Topic, string(rec.Value), err.Error())
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// park keeps trying to store a failed event until it succeeds or ctx ends. The offset is committed
+// only after handle returns, so an event is never acknowledged without being handled or parked.
+func park(ctx context.Context, db execer, wait time.Duration, topic, payload, reason string) {
+	for ctx.Err() == nil {
+		_, err := db.Exec(ctx, `INSERT INTO failed_events (topic, payload, error) VALUES ($1, $2, $3)`, topic, payload, reason)
+		if err == nil {
+			return
+		}
+		slog.Error("could not park event, retrying", "topic", topic, "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
 }

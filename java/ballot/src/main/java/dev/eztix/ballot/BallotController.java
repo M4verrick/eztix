@@ -56,7 +56,9 @@ public class BallotController {
         var user = CurrentUser.of(jwt);
         if (in.quantity() < 1 || in.quantity() > 4) throw bad("quantity must be 1 to 4");
         if (user.email() == null) throw bad("your account needs an email address for results");
-        var round = db.sql("SELECT opens_at, closes_at, status FROM rounds WHERE id = ?").param(roundId)
+        // FOR SHARE: the draw takes FOR UPDATE on the round, so a request is either inserted before the
+        // draw reads the requests, or sees the round as drawn. Requests do not block each other.
+        var round = db.sql("SELECT opens_at, closes_at, status FROM rounds WHERE id = ? FOR SHARE").param(roundId)
                 .query(RoundWindow.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "sales round not found"));
         var now = OffsetDateTime.now();
@@ -87,7 +89,8 @@ public class BallotController {
     public record Round(UUID id, UUID eventId, String eventName, OffsetDateTime opensAt, OffsetDateTime closesAt, String status,
                         String seedCommitment, OffsetDateTime drawnAt, long requestCount) {}
     public record AuditEntry(UUID requestId, UUID ticketTypeId, int quantity, Integer drawPosition, String result) {}
-    public record Audit(Round round, String seed, String method, List<AuditEntry> entries) {}
+    public record AuditStock(UUID ticketTypeId, String name, int seats) {}
+    public record Audit(Round round, String seed, String method, List<AuditStock> stock, List<AuditEntry> entries) {}
 
     @GetMapping("/rounds/{roundId}")
     @Transactional(readOnly = true)
@@ -100,23 +103,26 @@ public class BallotController {
     }
 
     /**
-     * Everything needed to re-check a draw: the seed (only after the draw), its commitment and each
-     * request's id, ticket type, quantity, position and result. Never who made the request.
+     * Everything needed to re-check a draw: the seed (only after the draw), its commitment, the seats
+     * each ticket type started with, and each request's id, ticket type, quantity, position and result.
+     * Never who made the request.
      */
     @GetMapping("/rounds/{roundId}/audit")
     @Transactional(readOnly = true)
     public Audit audit(@PathVariable UUID roundId) {
         var round = round(roundId);
-        if (!round.status().equals("DRAWN")) return new Audit(round, null, METHOD, List.of());
+        var stock = db.sql("SELECT ticket_type_id, name, initial AS seats FROM round_stock WHERE round_id = ? ORDER BY price_cents DESC, name")
+                .param(roundId).query(AuditStock.class).list();
+        if (!round.status().equals("DRAWN")) return new Audit(round, null, METHOD, stock, List.of());
         var entries = db.sql("""
                 SELECT id AS request_id, ticket_type_id, quantity, draw_position, draw_result AS result
                 FROM requests WHERE round_id = ? ORDER BY draw_position""").param(roundId).query(AuditEntry.class).list();
-        return new Audit(round, HexFormat.of().formatHex(engine.seed(roundId)), METHOD, entries);
+        return new Audit(round, HexFormat.of().formatHex(engine.seed(roundId)), METHOD, stock, entries);
     }
 
     static final String METHOD = "Check SHA-256(seed bytes) equals seedCommitment. Then sort requests by "
             + "HMAC-SHA256(key = seed bytes, message = requestId as lowercase text), compared as lowercase hex; "
-            + "that is the draw order. Walking it, each request is allocated if its full quantity is still in stock. "
+            + "that is the draw order. Walking it from the starting seats, each request is allocated if its full quantity is still left. "
             + "Result shows the draw outcome; seats released later by unpaid orders are re-offered in the same order.";
 
     private static ResponseStatusException bad(String why) {

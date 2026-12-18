@@ -36,7 +36,7 @@ func main() {
 	handlers := map[string]events.Handler{
 		"request.allocated":    mail(allocated),
 		"request.unsuccessful": mail(unsuccessful),
-		"payment.succeeded":    mail(paid),
+		"order.paid":           mail(paid),
 		"payment.refunded":     mail(refunded),
 		"ticket.issued":        mail(issued),
 		"ticket.transferred":   mail(transferred),
@@ -73,6 +73,8 @@ type fields struct {
 	PayBy          time.Time `json:"payBy"`
 	DrawPosition   int       `json:"drawPosition"`
 	AmountCents    int64     `json:"amountCents"`
+	UnitPriceCents int64     `json:"unitPriceCents"`
+	TotalCents     int64     `json:"totalCents"`
 	Description    string    `json:"description"`
 	Reason         string    `json:"reason"`
 	Tickets        []any     `json:"tickets"`
@@ -90,8 +92,8 @@ func mail(build func(fields) []email) events.Handler {
 			if m.to == "" {
 				continue
 			}
-			// ponytail: an email can be sent twice if the commit fails right after SMTP accepts it;
-			// a provider idempotency key fixes that when moving to a real email API.
+			// An email can go out twice if the commit fails right after SMTP accepts it.
+			// A provider with idempotency keys would close that gap.
 			if err := send(m); err != nil {
 				return err
 			}
@@ -111,6 +113,11 @@ func send(m email) error {
 func money(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func allocated(f fields) []email {
+	if f.UnitPriceCents == 0 {
+		return []email{{f.CustomerEmail, "You got tickets for " + f.EventName,
+			fmt.Sprintf("Good news: your request for %d x %s was successful. These tickets are free, so they are on their way to your wallet.\n\n%s/tickets",
+				f.Quantity, f.TicketTypeName, site)}}
+	}
 	return []email{{f.CustomerEmail, "You got tickets for " + f.EventName,
 		fmt.Sprintf("Good news: your request for %d x %s was successful.\n\nPay by %s UTC or the tickets go to the next person in the draw.\n\n%s/requests",
 			f.Quantity, f.TicketTypeName, f.PayBy.UTC().Format("2 Jan 15:04"), site)}}
@@ -122,9 +129,15 @@ func unsuccessful(f fields) []email {
 			f.DrawPosition, site)}}
 }
 
+// paid confirms an order the order service accepted. A payment it rejects (too late) gets a refund
+// email instead, so a receipt is never sent for money that will be returned.
 func paid(f fields) []email {
+	if f.TotalCents == 0 {
+		return nil // free tickets: the allocation email already said they are on their way
+	}
 	return []email{{f.CustomerEmail, "Payment received",
-		fmt.Sprintf("We received %s (simulated payment) for %s. Your tickets are being issued.\n\n%s/tickets", money(f.AmountCents), f.Description, site)}}
+		fmt.Sprintf("We received %s for %d x %s, %s. Your tickets are being issued.\n\n%s/tickets",
+			money(f.TotalCents), f.Quantity, f.TicketTypeName, f.EventName, site)}}
 }
 
 func refunded(f fields) []email {

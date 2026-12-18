@@ -5,6 +5,12 @@ import { Organiser } from "./pages/Organiser";
 import { Checkout, DrawAudit, MyRequests } from "./pages/Requests";
 import { Claim, MyTickets } from "./pages/Tickets";
 import { Link, SignedIn, usePath } from "./ui";
+import { useEffect } from "react";
+
+const TITLES: Record<string, string> = {
+  events: "Event", audit: "Draw audit", check: "Check a ticket", requests: "My requests", checkout: "Checkout",
+  tickets: "My tickets", claim: "Claim a ticket", gate: "Gate scanner", organiser: "Organiser",
+};
 
 function route(path: string) {
   const [, a, b] = path.split("/");
@@ -25,6 +31,11 @@ function route(path: string) {
 
 export function App() {
   const path = usePath();
+  useEffect(() => {
+    const title = TITLES[path.split("/")[1]];
+    document.title = title ? `${title} · EZTix` : "EZTix";
+  }, [path]);
+  const buyer = keycloak.authenticated && !hasRole("gate");
   const name = keycloak.tokenParsed?.preferred_username as string | undefined;
   return (
     <>
@@ -32,11 +43,11 @@ export function App() {
       <header className="masthead">
         <Link to="/" className="brand">EZ<span>Tix</span></Link>
         <nav aria-label="Main">
-          <Link to="/">Events</Link>
-          {keycloak.authenticated && <Link to="/requests">My requests</Link>}
-          {keycloak.authenticated && <Link to="/tickets">My tickets</Link>}
-          <Link to="/check">Check a ticket</Link>
           {hasRole("gate") && <Link to="/gate">Gate</Link>}
+          <Link to="/">Events</Link>
+          {buyer && <Link to="/requests"><span className="wide">My </span>requests</Link>}
+          {buyer && <Link to="/tickets"><span className="wide">My </span>tickets</Link>}
+          <Link to="/check">Check a ticket</Link>
           {hasRole("organiser") && <Link to="/organiser">Organiser</Link>}
         </nav>
         <div className="account">
@@ -52,7 +63,7 @@ export function App() {
       </header>
       <main id="main">{route(path)}</main>
       <footer className="footer muted small">
-        EZTix demo · payments are simulated · emails go to a local test inbox
+        EZTix demo · test payments only · emails go to a test inbox
       </footer>
     </>
   );
